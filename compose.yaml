@@ -1,19 +1,91 @@
+# Task Managerのアプリ一式（postgres・redis・redis-http・migrate・web）。
+# ローカルと検証環境（192.168.100.2）で、webのポートをHTTPで直接公開する。
+# 開発用のDBだけを起動する場合は compose.db.yaml を使う。
+# 変数は.env.docker.exampleを参照。
+
+x-database-url: &database-url postgresql://${POSTGRES_USER:-task_manager}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORDを設定してください}@postgres:5432/${POSTGRES_DB:-task_manager}
+
 services:
   postgres:
     image: postgres:17-alpine
+    restart: unless-stopped
     environment:
-      POSTGRES_DB: task_manager
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-    ports:
-      - "5432:5432"
+      POSTGRES_DB: ${POSTGRES_DB:-task_manager}
+      POSTGRES_USER: ${POSTGRES_USER:-task_manager}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORDを設定してください}
+      TZ: Asia/Tokyo
+    # ポートはホストへ公開せず、Composeの内部ネットワークだけで接続する
     volumes:
-      - task-manager-postgres:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d task_manager"]
-      interval: 5s
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
       timeout: 5s
-      retries: 10
+      retries: 5
+      start_period: 10s
+
+  # 回数制限のカウンター。本番のUpstash Redisの代わり（揮発してよいので永続化しない）
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Upstash互換のREST API。src/lib/rate-limit.tsはUpstashのRESTパイプラインを呼ぶため、そのまま使える
+  redis-http:
+    image: hiett/serverless-redis-http:0.0.10
+    restart: unless-stopped
+    environment:
+      SRH_MODE: env
+      SRH_TOKEN: ${KV_REST_API_TOKEN:?KV_REST_API_TOKENを設定してください}
+      SRH_CONNECTION_STRING: redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  migrate:
+    build:
+      context: .
+      target: migrate
+    image: task-manager-migrate
+    environment:
+      DATABASE_URL: *database-url
+      # seed（docker compose run --rm migrate npx prisma db seed）でトークンを作るため、webと同じ値を渡す
+      TOKEN_HASH_SECRET: ${TOKEN_HASH_SECRET:?TOKEN_HASH_SECRETを設定してください}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  web:
+    build:
+      context: .
+      target: runner
+    image: task-manager-web
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis-http:
+        condition: service_started
+    ports:
+      - "${WEB_PORT:-3300}:3000"
+    environment:
+      DATABASE_URL: *database-url
+      APP_URL: ${APP_URL:?APP_URLを設定してください}
+      AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRETを設定してください}
+      # Auth.jsのリダイレクト先の基準URL。未設定だとコンテナ内のhttp://0.0.0.0:3000になる
+      AUTH_URL: ${APP_URL:?APP_URLを設定してください}
+      TOKEN_HASH_SECRET: ${TOKEN_HASH_SECRET:?TOKEN_HASH_SECRETを設定してください}
+      KV_REST_API_URL: http://redis-http:80
+      KV_REST_API_TOKEN: ${KV_REST_API_TOKEN:?KV_REST_API_TOKENを設定してください}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
 
 volumes:
-  task-manager-postgres:
+  # 開発用DB（compose.db.yaml）とは別のボリューム
+  pgdata:
