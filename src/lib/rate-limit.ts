@@ -11,7 +11,8 @@ export async function rateLimit(...rules: Rule[]) {
   try {
     const response = await fetch(`${url}/pipeline`, {
       method: "POST",
-      headers: { Authorization: `Bearer ${token}` },
+      // Content-Type is required by the Upstash-compatible proxy used in Docker (compose.yaml redis-http).
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify(rules.flatMap(([key, , windowSeconds]) => [["SET", `rl:${key}`, "0", "EX", String(windowSeconds), "NX"], ["INCR", `rl:${key}`]])),
       cache: "no-store",
     });

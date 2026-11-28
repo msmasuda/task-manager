@@ -1,0 +1,26 @@
+# 開発用のPostgreSQLだけを起動する（npm run dev から接続する）。
+# アプリ一式をDockerで動かす場合は compose.yaml を使う。
+#   docker compose -f compose.db.yaml up -d
+name: task-manager-db
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: task_manager
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - task-manager-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d task_manager"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  task-manager-postgres:
+    # 以前の compose.yaml（プロジェクト名 task-manager）で作ったデータをそのまま使う
+    name: task-manager_task-manager-postgres

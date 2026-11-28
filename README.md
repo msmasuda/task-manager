@@ -69,7 +69,7 @@ npm run db:migrate
 npm run dev
 ```
 
-このローカル環境の `.env` は、Linuxホスト上のDockerで動作する `192.168.100.2:5432` のPostgreSQLへ接続します。Linux側で同梱の `compose.yaml` 相当のPostgreSQLを起動し、LAN内から5432番ポートへ接続できるようにしてください。アプリと同じマシンでDBを動かす場合のみ `docker compose up -d` を使用し、接続先を `localhost` に変更します。
+このローカル環境の `.env` は、Linuxホスト上のDockerで動作する `192.168.100.2:5432` のPostgreSQLへ接続します。Linux側で同梱の `compose.db.yaml` 相当のPostgreSQL（Dockgeのスタック `/opt/stacks/task_manager`）を起動し、LAN内から5432番ポートへ接続できるようにしてください。アプリと同じマシンでDBを動かす場合のみ `docker compose -f compose.db.yaml up -d` を使用し、接続先を `localhost` に変更します。アプリ一式をDockerで動かす場合は「Docker Compose」を参照してください。
 
 `http://localhost:3000` でランディングページ、`http://localhost:3000/app` で管理画面の現在の実装を確認できます。
 
@@ -172,6 +172,56 @@ Vercelでは `vercel-build` により、デプロイ時に `prisma migrate deplo
 初回は `/signup` で企業とOWNERを登録します。登録後は `/login` から管理画面へログインできます。企業・店舗設定はそれぞれ `/app/settings/organization`、`/app/settings/locations` で管理します。
 
 スタッフ管理は `/app/settings/staff` で行います。メール送信連携前は、招待作成後に一度だけ表示されるURLを対象者へ共有してください。招待URLは7日間有効です。
+
+## Docker Compose
+
+ルートの`compose.yaml`でアプリ一式を本番モード（`NODE_ENV=production`）で起動します。Vercelの本番デプロイとは別に、ローカルと検証環境で動作を確認するためのものです。
+
+| サービス | 内容 |
+| --- | --- |
+| `postgres` | 専用のPostgreSQL 17。ポートはホストへ公開しない |
+| `redis` / `redis-http` | 回数制限のカウンター。本番のUpstash Redisの代わりに、Upstash互換のREST API（`hiett/serverless-redis-http`）を置く |
+| `migrate` | `prisma migrate deploy`を一度実行して終了する。seedもこのイメージで実行する |
+| `web` | `Dockerfile`のNext.js standalone。マイグレーションの成功後に起動する |
+
+設定は`.env.docker.example`を参照してください。`/api/health`がDockerのヘルスチェックを兼ねます。
+
+### ローカル
+
+`npm run dev`用の`.env`とは設定が異なるため、`.env.docker.local`（Git管理外）を別に作り、`--env-file`で指定します。
+
+```bash
+cp .env.docker.example .env.docker.local
+# APP_URL=http://localhost:3300 とし、シークレットを生成して設定する
+docker compose --env-file .env.docker.local up -d --build
+docker compose --env-file .env.docker.local run --rm migrate npx prisma db seed
+```
+
+- URLは`http://localhost:3300`です。開発サーバー（3000番）と同時に起動できます
+- DBはCompose内の空のPostgreSQL（ボリューム`task-manager_pgdata`）で、開発用DBとは別です。seedを入れると「テストデータ（seed）」のユーザーでログインできます
+- 停止は`docker compose --env-file .env.docker.local down`です。`-v`を付けるとDBのデータも削除します
+
+### 検証環境（192.168.100.2）
+
+Dockgeのスタック`/opt/stacks/task-manager-app`で動かします。URLは`http://192.168.100.2:3300`です。開発用DB（スタック`task_manager`、5432番）とは別の空のDBを使います。イメージは検証サーバー上でビルドします。
+
+ソースを更新して再起動する手順:
+
+```bash
+rsync -az --delete --filter='P .env' \
+  --exclude=.git --exclude=node_modules --exclude=.next --exclude='.env*' \
+  --exclude=generated --exclude='*.tsbuildinfo' --exclude=coverage --exclude=.vercel \
+  ./ 192.168.100.2:/opt/stacks/task-manager-app/
+ssh 192.168.100.2 'cd /opt/stacks/task-manager-app && docker compose up -d --build'
+```
+
+初回はサーバー側で`.env.docker.example`の内容を`.env`として置き、シークレットを生成して設定します（`.env`はrsyncで上書き・削除されません）。seedは`docker compose run --rm migrate npx prisma db seed`で入れます。
+
+Docker環境の制約:
+
+- HTTPで公開します。Auth.jsはURLが`http://`のときCookieの`Secure`属性を付けません。HSTSヘッダーは返しますが、ブラウザはHTTPで受け取ったHSTSを無視します
+- `RESEND_API_KEY`が空欄だとメールを送りません。本番モードのため確認URLも画面に出ないので、新規登録・スタッフ招待・パスワード再設定は使えず、seedのユーザーでログインします。Resendのテスト用送信元`onboarding@resend.dev`はResendアカウント本人のアドレスにしか届きません
+- 前段にプロキシがないため、回数制限の送信元IPはNext.jsが付ける`X-Forwarded-For`になります。検証環境（Linux）では利用者のIP、macOSのcolimaなどではDockerのゲートウェイのIPになり、全員が同じ送信元として数えられます。また利用者が自分で付けたヘッダーで送信元を偽れるため、LANの外へ公開しないでください
 
 ## 環境変数
 
