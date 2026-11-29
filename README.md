@@ -58,7 +58,7 @@ Phase 1のアプリケーション基盤を実装済みです。確定した仕�
 
 - Node.js 22.23.5以上（2026年11月のセキュリティリリース適用版）
 - npm 11以上
-- Docker（PostgreSQL 17とRedisは共有DBのスタック`shared-db`リポジトリを常時稼働させて使う）
+- Docker（PostgreSQL 17とRedisは共有DBのスタック[`shared-db`](https://github.com/msmasuda/shared-db)を常時稼働させて使う）
 
 ### セットアップ
 
@@ -178,7 +178,7 @@ Vercelでは `vercel-build` により、デプロイ時に `prisma migrate deplo
 
 ルートの`compose.yaml`でアプリを本番モード（`NODE_ENV=production`）で起動します。Vercelの本番デプロイとは別に、ローカルと検証環境で動作を確認するためのものです。
 
-PostgreSQLとRedisは、複数のアプリで共有するスタック（`shared-db`リポジトリ、ローカルは`~/Projects/shared-db`）を常時稼働させて使います。外部ネットワーク`shared-db`経由で`shared-postgres`・`shared-redis`へ接続するため、共有DBが起動していないとアプリは起動しません。
+PostgreSQLとRedisは、複数のアプリで共有するスタック（[`msmasuda/shared-db`](https://github.com/msmasuda/shared-db)、ローカルは`~/Projects/shared-db`）を常時稼働させて使います。外部ネットワーク`shared-db`経由で`shared-postgres`・`shared-redis`へ接続するため、共有DBが起動していないとアプリは起動しません。
 
 | サービス | 内容 |
 | --- | --- |
