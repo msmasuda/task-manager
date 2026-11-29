@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { addHours } from "date-fns";
 import { hashPassword } from "@/lib/auth/password";
 import { createToken, hashToken } from "@/lib/auth/token";
+import { sendVerificationEmail } from "@/lib/auth/verification-email";
 import { appUrl } from "@/lib/config/environment";
 import { db } from "@/lib/db/client";
 import { escapeHtml } from "@/lib/email/html";
@@ -21,12 +22,13 @@ export async function signup(_: SignupState, formData: FormData): Promise<Signup
 
   const { name, email, password, organizationName, organizationSlug } = parsed.data;
   if (await db.organization.findUnique({ where: { slug: organizationSlug }, select: { id: true } })) return { error: "企業URL用IDはすでに使用されています。" };
-  // Respond exactly like a new signup so the form does not reveal which emails are registered.
-  if (await db.user.findUnique({ where: { email }, select: { id: true } })) redirect(`/verify-email/sent?${new URLSearchParams({ email })}`);
+  // Hash before the lookup so registered and new emails take the same time.
+  const passwordHash = await hashPassword(password);
+  const existingUser = await db.user.findUnique({ where: { email }, select: { id: true, name: true, email: true, emailVerifiedAt: true } });
+  if (existingUser) await notifyExistingAccount(existingUser);
   const token = createToken();
   let userTokenId = "";
   try {
-    const passwordHash = await hashPassword(password);
     await db.$transaction(async (tx) => {
       const user = await tx.user.create({ data: { name, email, passwordHash } });
       const organization = await tx.organization.create({
@@ -64,5 +66,24 @@ export async function signup(_: SignupState, formData: FormData): Promise<Signup
   });
   const query = new URLSearchParams({ email });
   if (process.env.NODE_ENV !== "production" && !result.sent) query.set("developmentUrl", url);
+  redirect(`/verify-email/sent?${query}`);
+}
+
+// Respond exactly like a new signup so the form does not reveal which emails are registered (#9):
+// the owner gets a fresh verification link if still unverified, otherwise a notice pointing to login and password reset.
+async function notifyExistingAccount(user: { id: string; name: string; email: string; emailVerifiedAt: Date | null }): Promise<never> {
+  const query = new URLSearchParams({ email: user.email });
+  if (await rateLimit([`signup-existing:email:${hashToken(user.email)}`, 3, 3600])) {
+    if (!user.emailVerifiedAt) {
+      const result = await sendVerificationEmail(user);
+      if (process.env.NODE_ENV !== "production" && !result.sent) query.set("developmentUrl", result.url);
+    } else {
+      await sendEmail({
+        idempotencyKey: `existing-account:${user.id}:${createToken()}`, recipient: user.email, template: "existing-account",
+        subject: "すでにアカウントが登録されています",
+        html: `<p>${escapeHtml(user.name)} 様</p><p>このメールアドレスで新規登録が試みられましたが、アカウントはすでに登録されています。</p><p><a href="${escapeHtml(appUrl("/login"))}">ログインする</a></p><p>パスワードをお忘れの場合は、<a href="${escapeHtml(appUrl("/forgot-password"))}">パスワード再設定</a>から再設定してください。</p><p>心当たりがない場合は、このメールを破棄してください。</p>`,
+      });
+    }
+  }
   redirect(`/verify-email/sent?${query}`);
 }
