@@ -71,7 +71,7 @@ npm run db:migrate
 npm run dev
 ```
 
-DBはDocker版のアプリと共用です。`compose.yaml`のpostgresは`127.0.0.1:5432`にだけ公開しているので、ネイティブ起動からはそこへ接続します（LANからは接続できません）。マイグレーションやseedはどちらから入れても両方に反映されます。localhostのCookieはポートで分かれないため、`AUTH_SECRET`と`TOKEN_HASH_SECRET`も`.env.docker.local`と同じ値にしてください。
+DBはDocker版のアプリと共用です。`compose.yaml`のpostgresは`127.0.0.1:5432`にだけ公開しているので、ネイティブ起動からはそこへ接続します（LANからは接続できません）。ポートが他のアプリと重なる場合は、`.env.docker.local`の`POSTGRES_PORT`と`.env`の接続先のポートを変えてください。マイグレーションやseedはどちらから入れても両方に反映されます。localhostのCookieはポートで分かれないため、`AUTH_SECRET`と`TOKEN_HASH_SECRET`も`.env.docker.local`と同じ値にしてください。
 
 `http://localhost:3000` でランディングページ、`http://localhost:3000/app` で管理画面の現在の実装を確認できます。
 
@@ -205,7 +205,7 @@ docker compose --env-file .env.docker.local run --rm migrate npx prisma db seed
 
 ### 検証環境（192.168.100.2）
 
-Dockgeのスタック`/opt/stacks/task-manager-app`で動かします。URLは`http://192.168.100.2:3300`です。専用の空のDBを使います。イメージは検証サーバー上でビルドします。
+Dockgeのスタック`/opt/stacks/task-manager-app`で動かします。URLは`http://192.168.100.2:3300`です。専用の空のDBを使います。サーバーの`127.0.0.1:5432`はshift_manager_appが使っているため、`.env`で`POSTGRES_PORT=5434`にしています。イメージは検証サーバー上でビルドします。
 
 ソースを更新して再起動する手順:
 
