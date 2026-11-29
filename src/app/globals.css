@@ -140,8 +140,21 @@ a {
   display: flex;
   align-items: center;
   gap: 9px;
+  min-width: 0;
   font-size: 14px;
   font-weight: 700;
+}
+
+.location-switcher > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.location-separator {
+  flex: none;
+  color: var(--muted);
+  font-weight: 400;
 }
 
 .user-avatar {

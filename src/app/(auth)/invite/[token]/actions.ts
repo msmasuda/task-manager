@@ -47,7 +47,7 @@ export async function acceptAsExistingUser(formData: FormData) {
   const invitation = await getInvitation(token);
   if (!invitation) inviteError(token, "招待は無効、期限切れ、または承認済みです。");
   if (session.user.email?.toLowerCase() !== invitation.email.toLowerCase()) inviteError(token, "招待先とログイン中のメールアドレスが一致しません。");
-  // ponytail: one active organization per user, since getCurrentContext has no organization switcher; add one to allow multi-org.
+  // Spec (#8): a user belongs to at most one active organization. getCurrentContext relies on this and has no organization switcher.
   const otherMembership = await db.organizationMember.findFirst({ where: { userId: session.user.id, isActive: true, organizationId: { not: invitation.organizationId } } });
   if (otherMembership) inviteError(token, "すでに別の企業に所属しているため、この招待は承認できません。");
 
