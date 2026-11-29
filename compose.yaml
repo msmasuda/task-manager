@@ -1,42 +1,14 @@
-# Task Managerのアプリ一式（postgres・redis・redis-http・migrate・web）。
+# Task Managerのアプリ（redis-http・migrate・web）。
 # ローカルと検証環境（192.168.100.2）で、webのポートをHTTPで直接公開する。
-# ネイティブ起動（npm run dev）もここのpostgresを使う。
+# PostgreSQLとRedisは共有DBのスタック（shared-dbリポジトリ）を使い、外部ネットワーク shared-db から接続する。
+# ネイティブ起動（npm run dev）も同じ共有DBを使う。
 # 変数は.env.docker.exampleを参照。
 
-x-database-url: &database-url postgresql://${POSTGRES_USER:-task_manager}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORDを設定してください}@postgres:5432/${POSTGRES_DB:-task_manager}
+x-database-url: &database-url postgresql://${POSTGRES_USER:-task_manager}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORDを設定してください}@shared-postgres:5432/${POSTGRES_DB:-task_manager}
+
+x-networks: &networks [default, shared-db]
 
 services:
-  postgres:
-    image: postgres:17-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB:-task_manager}
-      POSTGRES_USER: ${POSTGRES_USER:-task_manager}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORDを設定してください}
-      TZ: Asia/Tokyo
-    # ネイティブ起動（npm run dev）からも同じDBを使うため、ホストの127.0.0.1にだけ公開する（LANからは接続できない）
-    ports:
-      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
-
-  # 回数制限のカウンター。本番のUpstash Redisの代わり（揮発してよいので永続化しない）
-  redis:
-    image: redis:7.4-alpine
-    restart: unless-stopped
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
   # Upstash互換のREST API。src/lib/rate-limit.tsはUpstashのRESTパイプラインを呼ぶため、そのまま使える
   redis-http:
     image: hiett/serverless-redis-http:0.0.10
@@ -44,10 +16,9 @@ services:
     environment:
       SRH_MODE: env
       SRH_TOKEN: ${KV_REST_API_TOKEN:?KV_REST_API_TOKENを設定してください}
-      SRH_CONNECTION_STRING: redis://redis:6379
-    depends_on:
-      redis:
-        condition: service_healthy
+      # 共有Redisのうち、このアプリに割り当てたDB番号を使う（shared-dbのREADMEの割り当て表）
+      SRH_CONNECTION_STRING: redis://shared-redis:6379/${REDIS_DB:-1}
+    networks: *networks
 
   migrate:
     build:
@@ -58,10 +29,9 @@ services:
       DATABASE_URL: *database-url
       # seed（docker compose run --rm migrate npx prisma db seed）でトークンを作るため、webと同じ値を渡す
       TOKEN_HASH_SECRET: ${TOKEN_HASH_SECRET:?TOKEN_HASH_SECRETを設定してください}
-    depends_on:
-      postgres:
-        condition: service_healthy
+    # 共有DBは常時稼働している前提（起動していなければ失敗し、webも起動しない）
     restart: "no"
+    networks: *networks
 
   web:
     build:
@@ -87,6 +57,8 @@ services:
       KV_REST_API_TOKEN: ${KV_REST_API_TOKEN:?KV_REST_API_TOKENを設定してください}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       EMAIL_FROM: ${EMAIL_FROM:-}
+    networks: *networks
 
-volumes:
-  pgdata:
+networks:
+  shared-db:
+    external: true

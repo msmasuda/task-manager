@@ -58,20 +58,19 @@ Phase 1のアプリケーション基盤を実装済みです。確定した仕�
 
 - Node.js 22.23.5以上（2026年11月のセキュリティリリース適用版）
 - npm 11以上
-- Docker（PostgreSQL 17は「Docker Compose」の`compose.yaml`のものを使う）
+- Docker（PostgreSQL 17とRedisは共有DBのスタック`shared-db`リポジトリを常時稼働させて使う）
 
 ### セットアップ
 
 ```bash
 npm install
 cp .env.docker.example .env.docker.local  # 初回のみ。「Docker Compose」のローカルを参照
-docker compose --env-file .env.docker.local up -d postgres
 cp .env.example .env  # DBの接続情報とシークレットを.env.docker.localに合わせる
 npm run db:migrate
 npm run dev
 ```
 
-DBはDocker版のアプリと共用です。`compose.yaml`のpostgresは`127.0.0.1:5432`にだけ公開しているので、ネイティブ起動からはそこへ接続します（LANからは接続できません）。ポートが他のアプリと重なる場合は、`.env.docker.local`の`POSTGRES_PORT`と`.env`の接続先のポートを変えてください。マイグレーションやseedはどちらから入れても両方に反映されます。localhostのCookieはポートで分かれないため、`AUTH_SECRET`と`TOKEN_HASH_SECRET`も`.env.docker.local`と同じ値にしてください。
+DBは共有DB（`shared-db`）の`task_manager`で、Docker版のアプリと共用です。共有DBのPostgreSQLは`127.0.0.1:5432`にだけ公開しているので、ネイティブ起動からはそこへ接続します（LANからは接続できません）。DBとユーザーの作り方は「Docker Compose」を参照してください。マイグレーションやseedはどちらから入れても両方に反映されます。localhostのCookieはポートで分かれないため、`AUTH_SECRET`と`TOKEN_HASH_SECRET`も`.env.docker.local`と同じ値にしてください。
 
 `http://localhost:3000` でランディングページ、`http://localhost:3000/app` で管理画面の現在の実装を確認できます。
 
@@ -177,12 +176,13 @@ Vercelでは `vercel-build` により、デプロイ時に `prisma migrate deplo
 
 ## Docker Compose
 
-ルートの`compose.yaml`でアプリ一式を本番モード（`NODE_ENV=production`）で起動します。Vercelの本番デプロイとは別に、ローカルと検証環境で動作を確認するためのものです。
+ルートの`compose.yaml`でアプリを本番モード（`NODE_ENV=production`）で起動します。Vercelの本番デプロイとは別に、ローカルと検証環境で動作を確認するためのものです。
+
+PostgreSQLとRedisは、複数のアプリで共有するスタック（`shared-db`リポジトリ、ローカルは`~/Projects/shared-db`）を常時稼働させて使います。外部ネットワーク`shared-db`経由で`shared-postgres`・`shared-redis`へ接続するため、共有DBが起動していないとアプリは起動しません。
 
 | サービス | 内容 |
 | --- | --- |
-| `postgres` | 専用のPostgreSQL 17。ポートはホストへ公開しない |
-| `redis` / `redis-http` | 回数制限のカウンター。本番のUpstash Redisの代わりに、Upstash互換のREST API（`hiett/serverless-redis-http`）を置く |
+| `redis-http` | 回数制限用。本番のUpstash Redisの代わりに、共有Redisの前にUpstash互換のREST API（`hiett/serverless-redis-http`）を置く。Redisは`REDIS_DB`（1番）を使う |
 | `migrate` | `prisma migrate deploy`を一度実行して終了する。seedもこのイメージで実行する |
 | `web` | `Dockerfile`のNext.js standalone。マイグレーションの成功後に起動する |
 
@@ -192,20 +192,23 @@ Vercelでは `vercel-build` により、デプロイ時に `prisma migrate deplo
 
 `npm run dev`用の`.env`とは設定が異なるため、`.env.docker.local`（Git管理外）を別に作り、`--env-file`で指定します。
 
+初回は共有DBにこのアプリ用のDBとユーザーを作ります。パスワードは`.env.docker.local`の`POSTGRES_PASSWORD`と同じにします。
+
 ```bash
 cp .env.docker.example .env.docker.local
 # APP_URL=http://localhost:3300 とし、シークレットを生成して設定する
+(cd ~/Projects/shared-db && APP_DB_PASSWORD=$(grep ^POSTGRES_PASSWORD= ~/Projects/task-manager/.env.docker.local | cut -d= -f2) scripts/create-app-db.sh task_manager)
 docker compose --env-file .env.docker.local up -d --build
 docker compose --env-file .env.docker.local run --rm migrate npx prisma db seed
 ```
 
 - URLは`http://localhost:3300`です。開発サーバー（3000番）と同時に起動できます
-- DBはボリューム`task-manager_pgdata`で、ネイティブ起動（`npm run dev`）と共用です。seedを入れると「テストデータ（seed）」のユーザーでログインできます
-- 停止は`docker compose --env-file .env.docker.local down`です。`-v`を付けるとDBのデータも削除します
+- DBは共有DBの`task_manager`で、ネイティブ起動（`npm run dev`）と共用です。seedを入れると「テストデータ（seed）」のユーザーでログインできます
+- 停止は`docker compose --env-file .env.docker.local down`です。DBのデータは共有DB側にあるため消えません
 
 ### 検証環境（192.168.100.2）
 
-Dockgeのスタック`/opt/stacks/task-manager-app`で動かします。URLは`http://192.168.100.2:3300`です。専用の空のDBを使います。サーバーの`127.0.0.1:5432`はshift_manager_appが使っているため、`.env`で`POSTGRES_PORT=5434`にしています。イメージは検証サーバー上でビルドします。
+Dockgeのスタック`/opt/stacks/task-manager-app`で動かします。URLは`http://192.168.100.2:3300`です。DBは同じサーバーの共有DBのスタック`/opt/stacks/shared-db`を使います。イメージは検証サーバー上でビルドします。
 
 ソースを更新して再起動する手順:
 
@@ -217,7 +220,7 @@ rsync -az --delete --filter='P .env' \
 ssh 192.168.100.2 'cd /opt/stacks/task-manager-app && docker compose up -d --build'
 ```
 
-初回はサーバー側で`.env.docker.example`の内容を`.env`として置き、シークレットを生成して設定します（`.env`はrsyncで上書き・削除されません）。seedは`docker compose run --rm migrate npx prisma db seed`で入れます。
+初回はサーバー側で`.env.docker.example`の内容を`.env`として置き、シークレットを生成して設定します（`.env`はrsyncで上書き・削除されません）。共有DBには、ローカルと同じく`scripts/create-app-db.sh`でDBとユーザーを作ります。seedは`docker compose run --rm migrate npx prisma db seed`で入れます。
 
 Docker環境の制約:
 
