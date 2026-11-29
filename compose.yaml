@@ -1,6 +1,6 @@
 # Task Managerのアプリ一式（postgres・redis・redis-http・migrate・web）。
 # ローカルと検証環境（192.168.100.2）で、webのポートをHTTPで直接公開する。
-# 開発用のDBだけを起動する場合は compose.db.yaml を使う。
+# ネイティブ起動（npm run dev）もここのpostgresを使う。
 # 変数は.env.docker.exampleを参照。
 
 x-database-url: &database-url postgresql://${POSTGRES_USER:-task_manager}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORDを設定してください}@postgres:5432/${POSTGRES_DB:-task_manager}
@@ -14,7 +14,9 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-task_manager}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORDを設定してください}
       TZ: Asia/Tokyo
-    # ポートはホストへ公開せず、Composeの内部ネットワークだけで接続する
+    # ネイティブ起動（npm run dev）からも同じDBを使うため、ホストの127.0.0.1にだけ公開する（LANからは接続できない）
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -87,5 +89,4 @@ services:
       EMAIL_FROM: ${EMAIL_FROM:-}
 
 volumes:
-  # 開発用DB（compose.db.yaml）とは別のボリューム
   pgdata:

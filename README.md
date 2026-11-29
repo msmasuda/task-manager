@@ -58,18 +58,20 @@ Phase 1のアプリケーション基盤を実装済みです。確定した仕�
 
 - Node.js 22.23.5以上（2026年11月のセキュリティリリース適用版）
 - npm 11以上
-- PostgreSQL 17（このローカル環境では `192.168.100.2` のLinux上のDockerを利用）
+- Docker（PostgreSQL 17は「Docker Compose」の`compose.yaml`のものを使う）
 
 ### セットアップ
 
 ```bash
 npm install
-cp .env.example .env
+cp .env.docker.example .env.docker.local  # 初回のみ。「Docker Compose」のローカルを参照
+docker compose --env-file .env.docker.local up -d postgres
+cp .env.example .env  # DBの接続情報とシークレットを.env.docker.localに合わせる
 npm run db:migrate
 npm run dev
 ```
 
-このローカル環境の `.env` は、Linuxホスト上のDockerで動作する `192.168.100.2:5432` のPostgreSQLへ接続します。Linux側で同梱の `compose.db.yaml` 相当のPostgreSQL（Dockgeのスタック `/opt/stacks/task_manager`）を起動し、LAN内から5432番ポートへ接続できるようにしてください。アプリと同じマシンでDBを動かす場合のみ `docker compose -f compose.db.yaml up -d` を使用し、接続先を `localhost` に変更します。アプリ一式をDockerで動かす場合は「Docker Compose」を参照してください。
+DBはDocker版のアプリと共用です。`compose.yaml`のpostgresは`127.0.0.1:5432`にだけ公開しているので、ネイティブ起動からはそこへ接続します（LANからは接続できません）。マイグレーションやseedはどちらから入れても両方に反映されます。localhostのCookieはポートで分かれないため、`AUTH_SECRET`と`TOKEN_HASH_SECRET`も`.env.docker.local`と同じ値にしてください。
 
 `http://localhost:3000` でランディングページ、`http://localhost:3000/app` で管理画面の現在の実装を確認できます。
 
@@ -198,12 +200,12 @@ docker compose --env-file .env.docker.local run --rm migrate npx prisma db seed
 ```
 
 - URLは`http://localhost:3300`です。開発サーバー（3000番）と同時に起動できます
-- DBはCompose内の空のPostgreSQL（ボリューム`task-manager_pgdata`）で、開発用DBとは別です。seedを入れると「テストデータ（seed）」のユーザーでログインできます
+- DBはボリューム`task-manager_pgdata`で、ネイティブ起動（`npm run dev`）と共用です。seedを入れると「テストデータ（seed）」のユーザーでログインできます
 - 停止は`docker compose --env-file .env.docker.local down`です。`-v`を付けるとDBのデータも削除します
 
 ### 検証環境（192.168.100.2）
 
-Dockgeのスタック`/opt/stacks/task-manager-app`で動かします。URLは`http://192.168.100.2:3300`です。開発用DB（スタック`task_manager`、5432番）とは別の空のDBを使います。イメージは検証サーバー上でビルドします。
+Dockgeのスタック`/opt/stacks/task-manager-app`で動かします。URLは`http://192.168.100.2:3300`です。専用の空のDBを使います。イメージは検証サーバー上でビルドします。
 
 ソースを更新して再起動する手順:
 
