@@ -1,5 +1,7 @@
 # Task Managerのアプリ（redis-http・migrate・web）。
 # ローカルと検証環境（192.168.100.2）で、webのポートをHTTPで直接公開する。
+# migrateはプロファイル付きで、`docker compose up`では起動しない。スキーマを変えたときやseedを入れるときだけ
+# `docker compose --profile migrate run --rm migrate`で実行する（終了したコンテナが残らず、Dockgeで「終了済み」と表示されない）。
 # PostgreSQLとRedisは共有DBのスタック（shared-dbリポジトリ）を使い、外部ネットワーク shared-db から接続する。
 # ネイティブ起動（npm run dev）も同じ共有DBを使う。
 # 変数は.env.docker.exampleを参照。
@@ -25,12 +27,11 @@ services:
       context: .
       target: migrate
     image: task-manager-migrate
+    profiles: [migrate]
     environment:
       DATABASE_URL: *database-url
-      # seed（docker compose run --rm migrate npx prisma db seed）でトークンを作るため、webと同じ値を渡す
+      # seed（docker compose --profile migrate run --rm migrate npx prisma db seed）でトークンを作るため、webと同じ値を渡す
       TOKEN_HASH_SECRET: ${TOKEN_HASH_SECRET:?TOKEN_HASH_SECRETを設定してください}
-    # 共有DBは常時稼働している前提（起動していなければ失敗し、webも起動しない）
-    restart: "no"
     networks: *networks
 
   web:
@@ -40,8 +41,6 @@ services:
     image: task-manager-web
     restart: unless-stopped
     depends_on:
-      migrate:
-        condition: service_completed_successfully
       redis-http:
         condition: service_started
     ports:
