@@ -18,7 +18,7 @@ COPY . .
 RUN DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build npm run build
 
 # 起動前にマイグレーションを一度だけ適用する（compose.yamlのmigrate）。
-# seed（docker compose run --rm migrate npx prisma db seed）も実行できるようにsrcを含める
+# seed（docker compose --profile migrate run --rm migrate npx prisma db seed）も実行できるようにsrcを含める
 FROM base AS migrate
 ENV NODE_ENV=production
 COPY --from=deps /app/node_modules ./node_modules

@@ -183,8 +183,10 @@ PostgreSQLとRedisは、複数のアプリで共有するスタック（[`msmasu
 | サービス | 内容 |
 | --- | --- |
 | `redis-http` | 回数制限用。本番のUpstash Redisの代わりに、共有Redisの前にUpstash互換のREST API（`hiett/serverless-redis-http`）を置く。Redisは`REDIS_DB`（1番）を使う |
-| `migrate` | `prisma migrate deploy`を一度実行して終了する。seedもこのイメージで実行する |
-| `web` | `Dockerfile`のNext.js standalone。マイグレーションの成功後に起動する |
+| `migrate` | `prisma migrate deploy`を一度実行して終了する。seedもこのイメージで実行する。プロファイル付きで`docker compose up`では起動しない |
+| `web` | `Dockerfile`のNext.js standalone |
+
+`migrate`は初回とスキーマ（`prisma/migrations`）を変えたときだけ`docker compose --profile migrate run --rm migrate`で実行します。イメージの更新は`docker compose --profile migrate build migrate`です。`--rm`で終了したコンテナを残さないため、Dockgeでスタックが「終了済み」と表示されません。
 
 設定は`.env.docker.example`を参照してください。`/api/health`がDockerのヘルスチェックを兼ねます。
 
@@ -198,8 +200,10 @@ PostgreSQLとRedisは、複数のアプリで共有するスタック（[`msmasu
 cp .env.docker.example .env.docker.local
 # APP_URL=http://localhost:3300 とし、シークレットを生成して設定する
 (cd ~/Projects/shared-db && APP_DB_PASSWORD=$(grep ^POSTGRES_PASSWORD= ~/Projects/task-manager/.env.docker.local | cut -d= -f2) scripts/create-app-db.sh task_manager)
+docker compose --env-file .env.docker.local --profile migrate build migrate   # ここから3行は初回のみ（スキーマ変更時は2行目まで）
+docker compose --env-file .env.docker.local --profile migrate run --rm migrate
+docker compose --env-file .env.docker.local --profile migrate run --rm migrate npx prisma db seed
 docker compose --env-file .env.docker.local up -d --build
-docker compose --env-file .env.docker.local run --rm migrate npx prisma db seed
 ```
 
 - URLは`http://localhost:3300`です。開発サーバー（3000番）と同時に起動できます
@@ -217,10 +221,13 @@ rsync -az --delete --filter='P .env' \
   --exclude=.git --exclude=node_modules --exclude=.next --exclude='.env*' \
   --exclude=generated --exclude='*.tsbuildinfo' --exclude=coverage --exclude=.vercel \
   ./ 192.168.100.2:/opt/stacks/task-manager-app/
+ssh 192.168.100.2 'cd /opt/stacks/task-manager-app && docker compose --profile migrate build migrate && docker compose --profile migrate run --rm migrate'   # スキーマを変えたときのみ
 ssh 192.168.100.2 'cd /opt/stacks/task-manager-app && docker compose up -d --build'
 ```
 
-初回はサーバー側で`.env.docker.example`の内容を`.env`として置き、シークレットを生成して設定します（`.env`はrsyncで上書き・削除されません）。共有DBには、ローカルと同じく`scripts/create-app-db.sh`でDBとユーザーを作ります。seedは`docker compose run --rm migrate npx prisma db seed`で入れます。
+Dockgeの画面で`compose.yaml`を編集・保存しないでください。保存するとYAMLが書き直され、`ports`などの引用符が外れたりアンカーが展開されたりします。
+
+初回はサーバー側で`.env.docker.example`の内容を`.env`として置き、シークレットを生成して設定します（`.env`はrsyncで上書き・削除されません）。共有DBには、ローカルと同じく`scripts/create-app-db.sh`でDBとユーザーを作ります。seedは`docker compose --profile migrate run --rm migrate npx prisma db seed`で入れます。
 
 Docker環境の制約:
 
