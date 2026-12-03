@@ -214,20 +214,19 @@ docker compose --env-file .env.docker.local up -d --build
 
 Dockgeのスタック`/opt/stacks/task-manager-app`で動かします。URLは`http://192.168.100.2:3300`です。DBは同じサーバーの共有DBのスタック`/opt/stacks/shared-db`を使います。イメージは検証サーバー上でビルドします。
 
+サーバーの`/opt/stacks/task-manager-app`は、このリポジトリの`develop`ブランチをgitで取得したものです。PRを`develop`へマージしてから反映します。
+
 ソースを更新して再起動する手順:
 
 ```bash
-rsync -az --delete --filter='P .env' \
-  --exclude=.git --exclude=node_modules --exclude=.next --exclude='.env*' \
-  --exclude=generated --exclude='*.tsbuildinfo' --exclude=coverage --exclude=.vercel \
-  ./ 192.168.100.2:/opt/stacks/task-manager-app/
+ssh 192.168.100.2 'cd /opt/stacks/task-manager-app && git pull --ff-only'
 ssh 192.168.100.2 'cd /opt/stacks/task-manager-app && docker compose --profile migrate build migrate && docker compose --profile migrate run --rm migrate'   # スキーマを変えたときのみ
 ssh 192.168.100.2 'cd /opt/stacks/task-manager-app && docker compose up -d --build'
 ```
 
 Dockgeの画面で`compose.yaml`を編集・保存しないでください。保存するとYAMLが書き直され、`ports`などの引用符が外れたりアンカーが展開されたりします。
 
-初回はサーバー側で`.env.docker.example`の内容を`.env`として置き、シークレットを生成して設定します（`.env`はrsyncで上書き・削除されません）。共有DBには、ローカルと同じく`scripts/create-app-db.sh`でDBとユーザーを作ります。seedは`docker compose --profile migrate run --rm migrate npx prisma db seed`で入れます。
+初回は`sudo mkdir /opt/stacks/task-manager-app && sudo chown $USER: /opt/stacks/task-manager-app && git clone -b develop git@github.com:msmasuda/task-manager.git /opt/stacks/task-manager-app`で取得し、`.env.docker.example`を`.env`へコピーしてシークレットを生成・設定します（`.env`はGit管理外です）。共有DBには、ローカルと同じく`scripts/create-app-db.sh`でDBとユーザーを作ります。seedは`docker compose --profile migrate run --rm migrate npx prisma db seed`で入れます。
 
 Docker環境の制約:
 
