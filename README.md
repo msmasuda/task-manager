@@ -58,18 +58,19 @@ Phase 1のアプリケーション基盤を実装済みです。確定した仕�
 
 - Node.js 22.23.5以上（2026年11月のセキュリティリリース適用版）
 - npm 11以上
-- PostgreSQL 17（このローカル環境では `192.168.100.2` のLinux上のDockerを利用）
+- Docker（PostgreSQL 17とRedisは共有DBのスタック[`shared-db`](https://github.com/msmasuda/shared-db)を常時稼働させて使う）
 
 ### セットアップ
 
 ```bash
 npm install
-cp .env.example .env
+cp .env.docker.example .env.docker.local  # 初回のみ。「Docker Compose」のローカルを参照
+cp .env.example .env  # DBの接続情報とシークレットを.env.docker.localに合わせる
 npm run db:migrate
 npm run dev
 ```
 
-このローカル環境の `.env` は、Linuxホスト上のDockerで動作する `192.168.100.2:5432` のPostgreSQLへ接続します。Linux側で同梱の `compose.yaml` 相当のPostgreSQLを起動し、LAN内から5432番ポートへ接続できるようにしてください。アプリと同じマシンでDBを動かす場合のみ `docker compose up -d` を使用し、接続先を `localhost` に変更します。
+DBは共有DB（`shared-db`）の`task_manager`で、Docker版のアプリと共用です。共有DBのPostgreSQLは`127.0.0.1:5432`にだけ公開しているので、ネイティブ起動からはそこへ接続します（LANからは接続できません）。DBとユーザーの作り方は「Docker Compose」を参照してください。マイグレーションやseedはどちらから入れても両方に反映されます。localhostのCookieはポートで分かれないため、`AUTH_SECRET`と`TOKEN_HASH_SECRET`も`.env.docker.local`と同じ値にしてください。
 
 `http://localhost:3000` でランディングページ、`http://localhost:3000/app` で管理画面の現在の実装を確認できます。
 
@@ -124,9 +125,9 @@ Vercelでは `vercel-build` により、デプロイ時に `prisma migrate deplo
 - テナント・店舗アクセスの認可ロジック
 - Auth.js Credentialsによるスタッフログイン・ログアウトと管理画面保護
 - Argon2idによるパスワードハッシュ
-- 初期OWNER・企業の同時登録
+- 初期OWNER・企業の同時登録。登録済みのメールアドレスでは、未確認なら確認メールを再送し、確認済みならログイン・パスワード再設定の案内を送る（画面は新規登録と同じ）
 - OWNER / ADMIN向け企業設定と店舗の作成・編集
-- スタッフ招待・承認・取消、企業権限と所属店舗の管理
+- スタッフ招待・承認・取消、企業権限と所属店舗の管理。1ユーザーが所属できる企業は1社だけ
 - 最終OWNERの権限変更・停止を防ぐ整合性チェック
 - 1時間・一度限りのトークンによるパスワード再設定
 - パスワード変更時の既存ログインセッション一括失効
@@ -136,7 +137,7 @@ Vercelでは `vercel-build` により、デプロイ時に `prisma migrate deplo
 - 店舗ごとの曜日別営業時間（1日2枠・日跨ぎ対応）
 - 休業日・臨時営業時間の登録と更新
 - スタッフごとの所属店舗・対応可能サービス管理
-- スタッフの曜日別勤務時間と休憩・休暇管理
+- スタッフの曜日別勤務時間と休憩・休暇管理。休憩は店舗ごと、有給・病気などの休暇は全店舗共通
 - 設備種別・店舗設備・サービスごとの必要設備数管理
 - 営業時間・勤務・休暇・既存予約・設備を統合した予約枠計算
 - 公開空き枠APIと公開予約ページ
@@ -172,6 +173,66 @@ Vercelでは `vercel-build` により、デプロイ時に `prisma migrate deplo
 初回は `/signup` で企業とOWNERを登録します。登録後は `/login` から管理画面へログインできます。企業・店舗設定はそれぞれ `/app/settings/organization`、`/app/settings/locations` で管理します。
 
 スタッフ管理は `/app/settings/staff` で行います。メール送信連携前は、招待作成後に一度だけ表示されるURLを対象者へ共有してください。招待URLは7日間有効です。
+
+## Docker Compose
+
+ルートの`compose.yaml`でアプリを本番モード（`NODE_ENV=production`）で起動します。Vercelの本番デプロイとは別に、ローカルと検証環境で動作を確認するためのものです。
+
+PostgreSQLとRedisは、複数のアプリで共有するスタック（[`msmasuda/shared-db`](https://github.com/msmasuda/shared-db)、ローカルは`~/Projects/shared-db`）を常時稼働させて使います。外部ネットワーク`shared-db`経由で`shared-postgres`・`shared-redis`へ接続するため、共有DBが起動していないとアプリは起動しません。
+
+| サービス | 内容 |
+| --- | --- |
+| `redis-http` | 回数制限用。本番のUpstash Redisの代わりに、共有Redisの前にUpstash互換のREST API（`hiett/serverless-redis-http`）を置く。Redisは`REDIS_DB`（1番）を使う |
+| `migrate` | `prisma migrate deploy`を一度実行して終了する。seedもこのイメージで実行する。プロファイル付きで`docker compose up`では起動しない |
+| `web` | `Dockerfile`のNext.js standalone |
+
+`migrate`は初回とスキーマ（`prisma/migrations`）を変えたときだけ`docker compose --profile migrate run --rm migrate`で実行します。イメージの更新は`docker compose --profile migrate build migrate`です。`--rm`で終了したコンテナを残さないため、Dockgeでスタックが「終了済み」と表示されません。
+
+設定は`.env.docker.example`を参照してください。`/api/health`がDockerのヘルスチェックを兼ねます。
+
+### ローカル
+
+`npm run dev`用の`.env`とは設定が異なるため、`.env.docker.local`（Git管理外）を別に作り、`--env-file`で指定します。
+
+初回は共有DBにこのアプリ用のDBとユーザーを作ります。パスワードは`.env.docker.local`の`POSTGRES_PASSWORD`と同じにします。
+
+```bash
+cp .env.docker.example .env.docker.local
+# APP_URL=http://localhost:3300 とし、シークレットを生成して設定する
+(cd ~/Projects/shared-db && APP_DB_PASSWORD=$(grep ^POSTGRES_PASSWORD= ~/Projects/task-manager/.env.docker.local | cut -d= -f2) scripts/create-app-db.sh task_manager)
+docker compose --env-file .env.docker.local --profile migrate build migrate   # ここから3行は初回のみ（スキーマ変更時は2行目まで）
+docker compose --env-file .env.docker.local --profile migrate run --rm migrate
+docker compose --env-file .env.docker.local --profile migrate run --rm migrate npx prisma db seed
+docker compose --env-file .env.docker.local up -d --build
+```
+
+- URLは`http://localhost:3300`です。開発サーバー（3000番）と同時に起動できます
+- DBは共有DBの`task_manager`で、ネイティブ起動（`npm run dev`）と共用です。seedを入れると「テストデータ（seed）」のユーザーでログインできます
+- 停止は`docker compose --env-file .env.docker.local down`です。DBのデータは共有DB側にあるため消えません
+
+### 検証環境（192.168.100.2）
+
+Dockgeのスタック`/opt/stacks/task-manager-app`で動かします。URLは`http://192.168.100.2:3300`です。DBは同じサーバーの共有DBのスタック`/opt/stacks/shared-db`を使います。イメージは検証サーバー上でビルドします。
+
+サーバーの`/opt/stacks/task-manager-app`は、このリポジトリの`develop`ブランチをgitで取得したものです。PRを`develop`へマージしてから反映します。
+
+ソースを更新して再起動する手順:
+
+```bash
+ssh 192.168.100.2 'cd /opt/stacks/task-manager-app && git pull --ff-only'
+ssh 192.168.100.2 'cd /opt/stacks/task-manager-app && docker compose --profile migrate build migrate && docker compose --profile migrate run --rm migrate'   # スキーマを変えたときのみ
+ssh 192.168.100.2 'cd /opt/stacks/task-manager-app && docker compose up -d --build'
+```
+
+Dockgeの画面で`compose.yaml`を編集・保存しないでください。保存するとYAMLが書き直され、`ports`などの引用符が外れたりアンカーが展開されたりします。
+
+初回は`sudo mkdir /opt/stacks/task-manager-app && sudo chown $USER: /opt/stacks/task-manager-app && git clone -b develop git@github.com:msmasuda/task-manager.git /opt/stacks/task-manager-app`で取得し、`.env.docker.example`を`.env`へコピーしてシークレットを生成・設定します（`.env`はGit管理外です）。共有DBには、ローカルと同じく`scripts/create-app-db.sh`でDBとユーザーを作ります。seedは`docker compose --profile migrate run --rm migrate npx prisma db seed`で入れます。
+
+Docker環境の制約:
+
+- HTTPで公開します。Auth.jsはURLが`http://`のときCookieの`Secure`属性を付けません。HSTSヘッダーは返しますが、ブラウザはHTTPで受け取ったHSTSを無視します
+- `RESEND_API_KEY`が空欄だとメールを送りません。本番モードのため確認URLも画面に出ないので、新規登録・スタッフ招待・パスワード再設定は使えず、seedのユーザーでログインします。Resendのテスト用送信元`onboarding@resend.dev`はResendアカウント本人のアドレスにしか届きません
+- 前段にプロキシがないため、回数制限の送信元IPはNext.jsが付ける`X-Forwarded-For`になります。検証環境（Linux）では利用者のIP、macOSのcolimaなどではDockerのゲートウェイのIPになり、全員が同じ送信元として数えられます。また利用者が自分で付けたヘッダーで送信元を偽れるため、LANの外へ公開しないでください
 
 ## 環境変数
 

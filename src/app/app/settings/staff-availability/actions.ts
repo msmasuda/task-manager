@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireOrganizationManager } from "@/lib/auth/context";
+import { timeOffAffectingLocation } from "@/lib/availability/time-off";
 import { db } from "@/lib/db/client";
 import { localTokyoToUtc, timeOffSchema } from "@/lib/validation/availability";
 import { businessHoursSchema, hasOverlappingHours } from "@/lib/validation/schedule";
@@ -59,8 +60,11 @@ export async function deleteTimeOff(formData: FormData) {
   const userId = String(formData.get("userId") ?? "");
   const locationId = String(formData.get("locationId") ?? "");
   await requireAssignment(organization.id, userId, locationId);
-  const result = await db.staffTimeOff.deleteMany({ where: { id, userId, locationId } });
+  // Leave registered at another location is listed here too (#7), so it can be deleted from any of the staff member's locations.
+  const timeOff = await db.staffTimeOff.findFirst({ where: { id, userId, location: { organizationId: organization.id }, ...timeOffAffectingLocation(locationId) }, select: { id: true, locationId: true } });
+  if (!timeOff) availabilityError(userId, locationId, "休暇・休憩が見つかりません。");
+  const result = await db.staffTimeOff.deleteMany({ where: { id: timeOff.id } });
   if (result.count !== 1) availabilityError(userId, locationId, "休暇・休憩が見つかりません。");
-  await db.auditLog.create({ data: { organizationId: organization.id, locationId, actorId: membership.userId, action: "staff_time_off.deleted", entityType: "StaffTimeOff", entityId: id } });
+  await db.auditLog.create({ data: { organizationId: organization.id, locationId: timeOff.locationId, actorId: membership.userId, action: "staff_time_off.deleted", entityType: "StaffTimeOff", entityId: id } });
   revalidatePath("/app/settings/staff-availability");
 }

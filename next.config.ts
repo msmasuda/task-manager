@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // Dockerイメージ（Dockerfileのrunner）用。Vercelのデプロイには影響しない
+  output: "standalone",
   poweredByHeader: false,
   allowedDevOrigins: ["127.0.0.1"],
   experimental: {

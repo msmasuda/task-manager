@@ -1,19 +1,63 @@
-services:
-  postgres:
-    image: postgres:17-alpine
-    environment:
-      POSTGRES_DB: task_manager
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-    ports:
-      - "5432:5432"
-    volumes:
-      - task-manager-postgres:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d task_manager"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
+# Task Managerのアプリ（redis-http・migrate・web）。
+# ローカルと検証環境（192.168.100.2）で、webのポートをHTTPで直接公開する。
+# migrateはプロファイル付きで、`docker compose up`では起動しない。スキーマを変えたときやseedを入れるときだけ
+# `docker compose --profile migrate run --rm migrate`で実行する（終了したコンテナが残らず、Dockgeで「終了済み」と表示されない）。
+# PostgreSQLとRedisは共有DBのスタック（shared-dbリポジトリ）を使い、外部ネットワーク shared-db から接続する。
+# ネイティブ起動（npm run dev）も同じ共有DBを使う。
+# 変数は.env.docker.exampleを参照。
 
-volumes:
-  task-manager-postgres:
+x-database-url: &database-url postgresql://${POSTGRES_USER:-task_manager}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORDを設定してください}@shared-postgres:5432/${POSTGRES_DB:-task_manager}
+
+x-networks: &networks [default, shared-db]
+
+services:
+  # Upstash互換のREST API。src/lib/rate-limit.tsはUpstashのRESTパイプラインを呼ぶため、そのまま使える
+  redis-http:
+    image: hiett/serverless-redis-http:0.0.10
+    restart: unless-stopped
+    environment:
+      SRH_MODE: env
+      SRH_TOKEN: ${KV_REST_API_TOKEN:?KV_REST_API_TOKENを設定してください}
+      # 共有Redisのうち、このアプリに割り当てたDB番号を使う（shared-dbのREADMEの割り当て表）
+      SRH_CONNECTION_STRING: redis://shared-redis:6379/${REDIS_DB:-1}
+    networks: *networks
+
+  migrate:
+    build:
+      context: .
+      target: migrate
+    image: task-manager-migrate
+    profiles: [migrate]
+    environment:
+      DATABASE_URL: *database-url
+      # seed（docker compose --profile migrate run --rm migrate npx prisma db seed）でトークンを作るため、webと同じ値を渡す
+      TOKEN_HASH_SECRET: ${TOKEN_HASH_SECRET:?TOKEN_HASH_SECRETを設定してください}
+    networks: *networks
+
+  web:
+    build:
+      context: .
+      target: runner
+    image: task-manager-web
+    restart: unless-stopped
+    depends_on:
+      redis-http:
+        condition: service_started
+    ports:
+      - "${WEB_PORT:-3300}:3000"
+    environment:
+      DATABASE_URL: *database-url
+      APP_URL: ${APP_URL:?APP_URLを設定してください}
+      AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRETを設定してください}
+      # Auth.jsのリダイレクト先の基準URL。未設定だとコンテナ内のhttp://0.0.0.0:3000になる
+      AUTH_URL: ${APP_URL:?APP_URLを設定してください}
+      TOKEN_HASH_SECRET: ${TOKEN_HASH_SECRET:?TOKEN_HASH_SECRETを設定してください}
+      KV_REST_API_URL: http://redis-http:80
+      KV_REST_API_TOKEN: ${KV_REST_API_TOKEN:?KV_REST_API_TOKENを設定してください}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+    networks: *networks
+
+networks:
+  shared-db:
+    external: true

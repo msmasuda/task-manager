@@ -3,6 +3,7 @@ import type { Prisma } from "../../../generated/prisma/client";
 import { db } from "@/lib/db/client";
 import { dayOfWeek, localDateTime, previousDate, windowsForDate } from "./date";
 import { generateAvailableSlots } from "./engine";
+import { timeOffAffectingLocation } from "./time-off";
 
 type LoadedService = Prisma.ServiceGetPayload<{ include: {
   location: true;
@@ -35,7 +36,7 @@ async function calculateAvailability(service: LoadedService, date: string, exclu
   // (cancelled/rejected appointments delete theirs; completed and no-show keep them).
   const [schedules, timeOffs, assignments, resources, reservations] = await Promise.all([
     db.staffSchedule.findMany({ where: { locationId: service.locationId, userId: { in: eligibleUserIds }, dayOfWeek: { in: [currentDay, previousDay] } } }),
-    db.staffTimeOff.findMany({ where: { locationId: service.locationId, userId: { in: eligibleUserIds }, startAt: { lt: rangeEnd }, endAt: { gt: rangeStart } } }),
+    db.staffTimeOff.findMany({ where: { ...timeOffAffectingLocation(service.locationId), userId: { in: eligibleUserIds }, startAt: { lt: rangeEnd }, endAt: { gt: rangeStart } } }),
     db.appointmentAssignment.findMany({ where: { userId: { in: eligibleUserIds }, occupancyStartAt: { lt: rangeEnd }, occupancyEndAt: { gt: rangeStart }, appointmentId: excludeAppointmentId ? { not: excludeAppointmentId } : undefined } }),
     db.resource.findMany({ where: { locationId: service.locationId, isActive: true, resourceTypeId: { in: service.resourceRequirements.map(({ resourceTypeId }) => resourceTypeId) } } }),
     db.resourceReservation.findMany({ where: { resource: { locationId: service.locationId }, appointmentId: excludeAppointmentId ? { not: excludeAppointmentId } : undefined, occupancyStartAt: { lt: rangeEnd }, occupancyEndAt: { gt: rangeStart } } }),
